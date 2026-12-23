@@ -1,7 +1,7 @@
 'use strict';
 /* 小店收銀：前端。資料存在店家自己的 Google 試算表（Apps Script 後端，見 gas/Code.gs）。 */
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const NEED_BACKEND = 1.2;   // 試算表 Code.gs 最低版本
 const $ = s => document.querySelector(s);
 const LS = {
@@ -119,8 +119,15 @@ async function flush() {
   let again = false;
   try {
     const batch = S.queue.slice(0, 100);
+    const sent = new Map(batch.map(o => [o.id, o.resync ? !o.voided : !!o.voided]));   // 上傳當下的作廢狀態
     await api('addOrders', { orders: batch });
-    const done = new Set(batch.map(o => o.id));
+    // 上傳途中按了作廢／恢復：補送一次，不然會被下面移出佇列而遺失
+    for (const o of batch) {
+      if (!!o.voided === sent.get(o.id)) continue;
+      try { await api('voidOrder', { id: o.id, voided: !!o.voided }); delete o.resync; }
+      catch (e) { o.resync = 1; sent.delete(o.id); LS.set('queue', S.queue); }
+    }
+    const done = new Set(batch.filter(o => sent.has(o.id)).map(o => o.id));
     const d0 = dayStart(Date.now());
     if (S.today.day !== d0) S.today = { day: d0, orders: [] };
     const have = new Set(S.today.orders.map(o => o.id));
