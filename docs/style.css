@@ -7,6 +7,7 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); }
 body {
+  touch-action: manipulation;
   font: 16px/1.4 -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
   max-width: 640px; margin: 0 auto; min-height: 100vh;
 }
@@ -111,6 +112,8 @@ main { padding-bottom: calc(var(--nav-h) + var(--sb) + 16px); }
 .change.bad { color: var(--bad); }
 label.f { display: block; margin-top: 10px; font-size: 13px; color: var(--grey); }
 
+#toast.act { pointer-events: auto; display: flex; align-items: center; gap: 10px; }
+#toast button { padding: 6px 10px; border-radius: 8px; background: #fff; color: var(--bad); font-weight: 700; font-size: 14px; white-space: nowrap; }
 #toast {
   position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 60px); transform: translate(-50%, -20px); z-index: 30;
   max-width: 90%; padding: 10px 16px; border-radius: 12px; background: var(--ink); color: #fff; font-size: 15px;
@@ -157,15 +160,32 @@ label.f { display: block; margin-top: 10px; font-size: 13px; color: var(--grey);
 .row2 { display: flex; gap: 8px; align-items: center; }
 .row2 > * { flex: 1; }
 select.inp { appearance: none; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%238A7B6E' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 12px center; padding-right: 30px; }
-.ta { width: 100%; min-height: 220px; font-size: 14px; border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+.ta { width: 100%; min-height: 220px; font-size: 16px; border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
 
 /* 菜單編輯 */
 .mi { display: grid; grid-template-columns: 1fr 64px 64px 34px; gap: 6px; margin-top: 6px; }
-.mi input { padding: 8px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; font-size: 15px; }
+.mi input { padding: 8px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; font-size: 16px; }
 .mi button { border-radius: 10px; background: #F8D7D3; color: var(--bad); font-weight: 700; }
 .mc { display: grid; grid-template-columns: 1fr 70px; gap: 6px; }
 .mc2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
-.mc input, .mc2 input { padding: 8px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; font-size: 15px; }
+.mc input, .mc2 input { padding: 8px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; font-size: 16px; }
 .mh2 { display: grid; grid-template-columns: 1fr 64px 64px 34px; gap: 6px; margin-top: 10px; font-size: 12px; color: var(--grey); }
 .savebar { position: sticky; bottom: calc(var(--nav-h) + var(--sb) + 8px); display: flex; gap: 8px; padding: 8px 0; }
 .savebar .btn { flex: 1; text-align: center; margin: 0; box-shadow: 0 2px 10px rgba(58,42,30,.15); }
+
+/* 大字模式 */
+.big body { font-size: 18px; }
+.big .tile { min-height: 82px; }
+.big .tile b { font-size: 20px; }
+.big .tile small { font-size: 15px; }
+.big .chip { font-size: 18px; padding: 10px 16px; }
+.big .line .nm { font-size: 18px; }
+.big .line .q { width: 40px; height: 40px; }
+.big .tot { font-size: 28px; }
+.big .pay { font-size: 21px; }
+.big .kv, .big .rank, .big .ord { font-size: 17px; }
+.big #grid { grid-template-columns: repeat(2, 1fr); }
+
+.linkbtn { display: block; margin: 6px auto 0; color: var(--bad); text-decoration: underline; font-size: 15px; padding: 6px; }
+.rord { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px dashed var(--line); }
+.rord .btn { flex: none; }

@@ -5,7 +5,11 @@ const env = makeEnv({});
 env.ctx.setup();
 const KEY = env.P.KEY;
 assert.ok(KEY && KEY.length === 32, '金鑰產生');
-assert.deepStrictEqual(env.sheets.map(s => s.name).sort(), ['菜單', '訂單'].sort(), '空白預設工作表會刪掉');
+assert.deepStrictEqual(env.sheets.map(s => s.name).sort(), ['統計', '菜單', '訂單'].sort(), '空白預設工作表會刪掉');
+const stats = env.ss.getSheetByName('統計');
+assert.strictEqual(Object.keys(stats.formulas).length, 3, '統計表有 3 個公式');
+assert.ok(Object.values(stats.formulas).every(f => f.startsWith('=QUERY(訂單!A:H,"select ') && f.endsWith('",1)')));
+console.log('統計公式：', stats.formulas['2,1']);
 const call = (q, key = KEY) => JSON.parse(env.ctx.doPost({ postData: { contents: JSON.stringify(Object.assign({ key }, q)) } }).getContent());
 
 assert.strictEqual(call({ action: 'ping' }, 'wrong').ok, false, '錯金鑰要拒絕');
@@ -44,6 +48,19 @@ assert.deepStrictEqual(os.map(o => o.id), ['S1', 'S2'], '刪批次後其他資�
 assert.strictEqual(call({ action: 'nope' }).ok, false);
 const row = env.ss.getSheetByName('訂單').data[1];
 console.log('訂單第一列：', row.slice(0, 10).map(v => v instanceof Date ? v.toISOString() : v).join(' | '));
+// 版本、公式注入、格式驗證
+assert.strictEqual(call({ action: 'ping' }).version, env.ctx.VERSION);
+r = call({ action: 'addOrders', orders: [
+  { id: 'X1', ts: t0, ch: 'uber', total: 50, ext: '=HYPERLINK("http://evil")', batch: '=1+1', items: [{ name: '=IMPORTXML("http://x","//a")', price: 50, qty: 1 }] },
+  { id: 'bad id with space', ts: t0, total: 1 }, { id: 'X2', ts: 0, total: 1 }, { id: 'X3', ts: t0, total: 'abc' }] });
+assert.deepStrictEqual([r.added, r.bad], [1, 3], '格式不對的要擋');
+assert.strictEqual(env.ctx.txt_('=1+1'), "'=1+1"); assert.strictEqual(env.ctx.txt_('-5'), "'-5"); assert.strictEqual(env.ctx.txt_('牛肉麵'), '牛肉麵');
+assert.ok(env.ctx.itemsText_([{ name: '=IMPORTXML()', qty: 1 }]).startsWith("'="), '品項文字以公式開頭要加 \'');
+const xr = env.ss.getSheetByName('訂單').data.find(x => x[0] === 'X1');
+assert.ok(String(xr[8]).startsWith('#'), '外部編號前面有 #，不會變公式');
+const m2 = call({ action: 'getMenu' }).menu; m2[0].items[0].name = '=1+1'; call({ action: 'saveMenu', menu: m2 });
+assert.strictEqual(env.ss.getSheetByName('菜單').data[1][4], '=1+1', '菜單公式字樣存成純文字（讀回來原樣）');
+assert.strictEqual(call({ action: 'addOrders', orders: Array(501).fill(o1) }).ok, false, '一次超過 500 筆要拒絕');
 console.log('全部通過');
 
 // 部署網址：doGet 記下 /exec 網址後，link_ 會產生設定連結
@@ -54,3 +71,30 @@ assert.strictEqual(env.ctx.link_(), 'https://ilshang2.github.io/shop-pos/#api=ht
 env.ctx.ScriptApp.getService = () => ({ getUrl: () => 'https://script.google.com/macros/s/XYZ/dev' });
 assert.ok(env.ctx.link_().includes('ABC'), '/dev 網址不能蓋掉已記住的 /exec');
 console.log('部署網址測試通過');
+
+// 老闆密碼
+const call2 = q => call(q);
+assert.strictEqual(call2({ action: 'ping' }).pinSet, false);
+assert.ok(call2({ action: 'getOrders', from: 0, to: 9e15 }).ok, '還沒設密碼時報表可讀（App 會要求先設）');
+assert.strictEqual(call2({ action: 'setPin', newPin: '12' }).ok, false, '密碼太短');
+assert.ok(call2({ action: 'setPin', newPin: '246810' }).ok);
+assert.strictEqual(call2({ action: 'ping' }).pinSet, true);
+assert.strictEqual(call2({ action: 'getOrders', from: 0, to: 9e15 }).error, '需要老闆密碼');
+assert.ok(call2({ action: 'getOrders', from: 0, to: 9e15, pin: '246810' }).ok);
+assert.strictEqual(call2({ action: 'setPin', newPin: '1111' }).ok, false, '改密碼要舊密碼');
+assert.strictEqual(call2({ action: 'saveMenu', menu: [] }).ok, false, '員工不能改菜單');
+assert.ok(call2({ action: 'getMenu' }).ok && call2({ action: 'addOrders', orders: [] }).ok, '員工可讀菜單、結帳');
+// 員工作廢：15 分鐘內可以，舊單不行
+const now = Date.now();
+call2({ action: 'addOrders', orders: [{ id: 'N1', ts: now - 60000, ch: 'store', total: 50 }, { id: 'N2', ts: now - 3600e3, ch: 'store', total: 50 }] });
+assert.ok(call2({ action: 'voidOrder', id: 'N1', voided: true }).ok, '員工可作廢剛結的單');
+assert.strictEqual(call2({ action: 'voidOrder', id: 'N1', voided: false }).ok, false, '員工不能恢復');
+assert.strictEqual(call2({ action: 'voidOrder', id: 'N2', voided: true }).ok, false, '員工不能作廢舊單');
+assert.ok(call2({ action: 'voidOrder', id: 'N2', voided: true, pin: '246810' }).ok, '老闆可以');
+// 連錯 5 次鎖住
+for (let i = 0; i < 5; i++) call2({ action: 'getOrders', from: 0, to: 1, pin: '0000' });
+assert.ok(/錯太多次/.test(call2({ action: 'getOrders', from: 0, to: 1, pin: '246810' }).error), '鎖住時正確密碼也不行');
+env.P.FAIL_UNTIL = String(Date.now() - 1);
+assert.ok(call2({ action: 'getOrders', from: 0, to: 1, pin: '246810' }).ok, '時間到解鎖');
+assert.ok(!JSON.stringify(env.P).includes('246810'), '密碼不能明文存');
+console.log('老闆密碼測試通過');
