@@ -1,7 +1,7 @@
 'use strict';
 /* 小店收銀：前端。資料存在店家自己的 Google 試算表（Apps Script 後端，見 gas/Code.gs）。 */
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const NEED_BACKEND = 1.2;   // 試算表 Code.gs 最低版本
 const $ = s => document.querySelector(s);
 const LS = {
@@ -696,12 +696,16 @@ async function pollWeb() {
     try {
       const j = await api('listWeb');
       S.web = j.orders.sort((a, b) => a.ts - b.ts);
+      S.web.forEach(o => { if (o.note === 'null' || o.note === 'undefined') o.note = ''; });
       const fresh = S.web.filter(o => o.status === 'new' && !webSeen.has(o.id));
       if (fresh.length) {
         fresh.forEach(o => webSeen.add(o.id)); LS.set('webSeen', [...webSeen].slice(-300));
         ding();
-        toast('📥 新的線上點單：' + fresh.map(o => webWho(o) + (o.no ? '（' + o.no + ' 號）' : '')).join('、'), 12000, { label: '查看', fn: showWeb });
       }
+      // 還沒接、也沒按「等一下」的新單都要跳大提醒（重開 App 也一樣）
+      S.web.forEach(o => { if (o.status === 'new' && !webAck.has(o.id) && !alertQ.includes(o.id)) alertQ.push(o.id); });
+      alertQ = alertQ.filter(id => S.web.some(o => o.id === id && o.status === 'new'));
+      showAlert();
       renderWebBtn();
       if (webOpen && !$('#modal').hidden) showWeb(); else webOpen = false;
     } catch (e) {}
@@ -709,6 +713,28 @@ async function pollWeb() {
   webT = setTimeout(pollWeb, 10000);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollWeb(); });
+// 新單大提醒：半個螢幕，按掉之前每 15 秒再響一次
+let alertQ = [], alertT;
+const webAck = new Set(LS.get('webAck', []));
+function showAlert() {
+  const box = $('#alert');
+  clearInterval(alertT);
+  const o = S.web.find(x => x.id === alertQ[0]);
+  if (!o) { box.hidden = true; return; }
+  alertT = setInterval(ding, 15000);
+  const next = () => { webAck.add(o.id); LS.set('webAck', [...webAck].slice(-300)); alertQ.shift(); showAlert(); };
+  box.replaceChildren(...[
+    el('div', { class: 'ah' }, '📥 新的線上點單' + (alertQ.length > 1 ? '（還有 ' + (alertQ.length - 1) + ' 張）' : '')),
+    el('div', { class: 'awho' }, webWho(o), o.no ? el('small', null, o.no + ' 號') : null),
+    el('div', { class: 'aitems' }, o.items.map(x => label(x) + ' ×' + x.qty).join('、')),
+    o.note ? el('div', { class: 'anote' }, '備註：' + o.note) : null,
+    el('div', { class: 'atotal' }, money(o.total)),
+    el('div', { class: 'abtns' },
+      el('button', { class: 'aok', onclick: async () => { next(); await setWeb(o, 'cooking'); closeModal(); } }, '接單・開始做'),
+      el('button', { class: 'alater', onclick: next }, '等一下'))].filter(Boolean));
+  box.hidden = false;
+}
+
 function renderWebBtn() {
   const b = $('#webbtn'); if (!b) return;
   const n = S.web.length, nw = S.web.filter(o => o.status === 'new').length;

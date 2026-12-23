@@ -453,7 +453,7 @@ function placeOrder_(ss, q) {
   p.setProperty('WEB_DAY', day); p.setProperty('WEB_SEQ', String(seq));
   var sh = webSheet_(ss);
   sh.getRange(sh.getLastRow() + 1, 1, 1, WEB_HEAD.length).setValues([[id, new Date(), txt_(who, 20), DINE[dine],
-    itemsText_(out), total, WEB_STATUS['new'], txt_(q.note, 60), JSON.stringify(out), token, '', seq]]);
+    itemsText_(out), total, WEB_STATUS['new'], txt_(q.note || '', 60), JSON.stringify(out), token, '', seq]]);
   p.setProperty('WEB_MIN', bucket); p.setProperty('WEB_CNT', String(cnt + 1));
   return { id: id, token: token, no: String(seq), total: total };
 }

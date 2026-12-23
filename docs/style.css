@@ -189,6 +189,19 @@ select.inp { appearance: none; background: #fff url("data:image/svg+xml,%3Csvg x
 .linkbtn { display: block; margin: 6px auto 0; color: var(--bad); text-decoration: underline; font-size: 15px; padding: 6px; }
 .rord { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px dashed var(--line); }
 .rord .btn { flex: none; }
+#alert { position: fixed; left: 0; right: 0; top: 0; z-index: 30; min-height: 50vh; max-height: 85vh; overflow-y: auto; overflow-x: hidden; overflow-wrap: anywhere;
+  padding: calc(env(safe-area-inset-top, 0px) + 16px) 18px 18px; background: var(--or); color: #fff;
+  box-shadow: 0 10px 40px rgba(0,0,0,.35); border-radius: 0 0 24px 24px; display: flex; flex-direction: column; gap: 10px; }
+#alert[hidden] { display: none; }
+#alert .ah { font-size: 20px; font-weight: 800; animation: hot .6s ease-in-out infinite alternate; transform-origin: left; }
+#alert .awho { font-size: 44px; font-weight: 900; line-height: 1.15; }
+#alert .awho small { font-size: 22px; font-weight: 700; margin-left: 10px; opacity: .9; }
+#alert .aitems { font-size: 24px; font-weight: 700; line-height: 1.5; }
+#alert .anote { font-size: 22px; font-weight: 800; background: #fff; color: var(--bad); padding: 6px 12px; border-radius: 12px; align-self: flex-start; }
+#alert .atotal { font-size: 30px; font-weight: 900; }
+#alert .abtns { display: flex; gap: 10px; margin-top: auto; }
+#alert .aok { flex: 2; padding: 18px; border-radius: 16px; background: #fff; color: var(--or2); font-size: 22px; font-weight: 900; }
+#alert .alater { flex: 1; padding: 18px; border-radius: 16px; background: rgba(255,255,255,.25); color: #fff; font-size: 18px; font-weight: 700; }
 #webbtn { font-size: 14px; font-weight: 800; padding: 3px 10px; border-radius: 12px; background: rgba(255,255,255,.25); color: #fff; white-space: nowrap; }
 #webbtn.hot { background: #FFE08A; color: #6B4A00; animation: hot 1s ease-in-out infinite alternate; }
 @keyframes hot { to { transform: scale(1.12); } }
