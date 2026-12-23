@@ -15,7 +15,7 @@
 var APP_URL = 'https://ilshang2.github.io/shop-pos/';   // 收銀網頁
 var WEB_APP_URL = '';                                     // 第 3 步部署後的網址（/exec 結尾）
 var SHOP_NAME = '範例小吃店';
-var VERSION = '1.4';                                     // 網頁會檢查這個版本
+var VERSION = '1.4.1';                                     // 網頁會檢查這個版本
 
 var WEB_HEAD = ['編號', '時間', '桌號／稱呼', '內用外帶', '品項', '金額', '狀態', '備註', '明細JSON', '查詢碼', '收銀編號', '單號'];
 var ORDER_HEAD = ['編號', '時間', '通路', '內用外帶', '付款', '金額', '品項', '作廢', '外部編號', '匯入批次', '明細JSON'];
@@ -415,15 +415,27 @@ function public_(q) {
   return withLock_(function () { var r = placeOrder_(ss, q); r.ok = true; return r; });
 }
 
+// 只讀最近 WEB_SCAN 列（線上點單只看最近 12 小時，不用讀整張表）；回傳的 rows 附上 start（第一列的列號）
+var WEB_SCAN = 400;
 function rows2_(sh) {
   var n = sh.getLastRow();
-  if (n < 2) return [];
-  return sh.getRange(2, 1, n - 1, WEB_HEAD.length).getValues();
+  if (n < 2) { var e = []; e.start = 2; return e; }
+  var start = Math.max(2, n - WEB_SCAN + 1);
+  var rows = sh.getRange(start, 1, n - start + 1, WEB_HEAD.length).getValues();
+  rows.start = start;
+  return rows;
 }
 
 // 價格一律照試算表菜單重算，不採用顧客端送來的金額
 function placeOrder_(ss, q) {
   var p = PropertiesService.getScriptProperties();
+  // 同一個 cid 重送（顧客網路不穩按了再送一次）：回傳原本那張，不重複下單
+  var cid = /^[0-9a-f]{16}$/.test(String(q.cid || '')) ? String(q.cid) : '';
+  if (cid) {
+    var old = rows2_(webSheet_(ss));
+    for (var k = old.length - 1; k >= 0; k--) if (String(old[k][9]) === cid)
+      return { id: String(old[k][0]), token: cid, no: String(old[k][11] || ''), total: +old[k][5] || 0, again: true };
+  }
   var bucket = String(Math.floor(Date.now() / 60000)), cnt = 0;
   if (p.getProperty('WEB_MIN') === bucket) cnt = +(p.getProperty('WEB_CNT') || 0);
   if (cnt >= WEB_LIMIT_PER_MIN) throw new Error('目前點餐的人太多，請稍後再試，或直接跟店員點餐');
@@ -447,7 +459,7 @@ function placeOrder_(ss, q) {
   var who = String(q.who || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 20);
   if (!who) throw new Error(dine === 'in' ? '請填桌號' : '請填稱呼');
   var id = 'W' + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 36).toString(36).toUpperCase();
-  var token = Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+  var token = cid || Utilities.getUuid().replace(/-/g, '').slice(0, 16);
   var now = new Date(), day = String(now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate());
   var seq = p.getProperty('WEB_DAY') === day ? +(p.getProperty('WEB_SEQ') || 0) + 1 : 1;   // 單號每天從 1 開始
   p.setProperty('WEB_DAY', day); p.setProperty('WEB_SEQ', String(seq));
@@ -471,14 +483,17 @@ function listWeb_(sh) {
   });
 }
 
+// 回傳 prev（改之前的狀態）。已完成或已取消的單不再改，避免兩支手機重複結帳
 function setWebStatus_(sh, id, status, posId) {
   if (!WEB_STATUS[status]) throw new Error('狀態不對');
   var rows = rows2_(sh);
-  for (var i = 0; i < rows.length; i++) {
+  for (var i = rows.length - 1; i >= 0; i--) {
     if (String(rows[i][0]) === String(id)) {
-      sh.getRange(i + 2, 7).setValue(WEB_STATUS[status]);
-      if (posId) sh.getRange(i + 2, 11).setValue(String(posId).slice(0, 40));
-      return { found: true };
+      var prev = code_(WEB_STATUS, rows[i][6]) || 'new', row = rows.start + i;
+      if (prev === 'done' || prev === 'cancel') return { found: true, prev: prev, posId: String(rows[i][10] || '') };
+      sh.getRange(row, 7).setValue(WEB_STATUS[status]);
+      if (posId) sh.getRange(row, 11).setValue(String(posId).slice(0, 40));
+      return { found: true, prev: prev };
     }
   }
   return { found: false };

@@ -1,7 +1,7 @@
 'use strict';
 /* 小店收銀：前端。資料存在店家自己的 Google 試算表（Apps Script 後端，見 gas/Code.gs）。 */
 
-const VERSION = '1.3.1';
+const VERSION = '1.3.2';
 const NEED_BACKEND = 1.2;   // 試算表 Code.gs 最低版本
 const $ = s => document.querySelector(s);
 const LS = {
@@ -330,7 +330,11 @@ function finish(pay, given) {
   S.queue.push(o); LS.set('queue', S.queue);
   if (S.webPending) {   // 線上點單結帳：標成完成，記下收銀編號
     const wid = S.webPending; S.webPending = null;
-    api('setWebStatus', { id: wid, status: 'done', posId: o.id }).then(pollWeb).catch(() => toast('線上點單狀態沒更新到，請到「線上點單」按完成', 5000));
+    api('setWebStatus', { id: wid, status: 'done', posId: o.id }).then(j => {
+      if (j.prev === 'done' || j.prev === 'cancel')
+        toast('注意：這張線上單' + (j.prev === 'done' ? '已經被另一支手機結過' : '已被取消') + '，剛剛這筆可能重複了', 15000, { label: '作廢這筆', fn: () => setVoid(o, true) });
+      pollWeb();
+    }).catch(() => toast('線上點單狀態沒更新到，請到「線上點單」再按一次結帳', 5000));
   }
   S.recent = S.recent.filter(x => x.ts > Date.now() - RECENT_MS).concat({ id: o.id, ts: o.ts, total: o.total, items: o.items });
   LS.set('recent', S.recent);
@@ -761,15 +765,25 @@ function showWeb() {
 }
 async function setWeb(o, status) {
   try {
-    await api('setWebStatus', { id: o.id, status });
+    const j = await api('setWebStatus', { id: o.id, status });
+    if (j.prev === 'done' || j.prev === 'cancel') return webGone(o, j.prev);
     o.status = status;
     if (status === 'cancel') S.web = S.web.filter(x => x !== o);
     renderWebBtn(); showWeb();
     toast(status === 'cooking' ? '已接單，顧客手機會顯示「製作中」' : '已取消');
   } catch (e) { toast('沒成功：' + e.message); }
 }
-function webCheckout(o) {
+const webGone = (o, prev) => {
+  S.web = S.web.filter(x => x.id !== o.id); renderWebBtn();
+  toast(prev === 'done' ? '這張單另一支手機已經結過帳了' : '這張單已經取消了', 5000);
+  if (webOpen && !$('#modal').hidden) showWeb();
+};
+async function webCheckout(o) {
   if (S.cart.length) return toast('收銀台上還有沒結帳的品項，請先結完或清空', 4000);
+  try {   // 先跟試算表確認沒有被別支手機結掉／取消
+    const j = await api('setWebStatus', { id: o.id, status: 'cooking' });
+    if (j.prev === 'done' || j.prev === 'cancel') return webGone(o, j.prev);
+  } catch (e) { return toast('連不上試算表，等一下再結：' + e.message, 4000); }
   S.cart = o.items.map(x => {
     const c = (S.menu || []).find(c => (c.short || '') === (x.cat || '') && c.items.some(i => i.name === x.name));
     return { cat: x.cat, name: x.name, variant: x.variant, price: x.price, qty: x.qty, cn: c ? c.name : '' };

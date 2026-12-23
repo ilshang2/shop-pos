@@ -95,6 +95,7 @@ function addBtn(c, it, variant, price) {
     n ? '×' + n : '+ ' + money(price), variant ? el('b', null, variant) : null);
 }
 function add(c, it, variant, price) {
+  O.cid = '';   // 購物車變了就是新的一張
   const f = O.cart.find(x => x.cat === c.name && x.name === it.name && x.variant === variant);
   if (f) { if (f.qty >= 20) return toast('同一樣最多 20 份'); f.qty++; }
   else { if (O.cart.length >= 30) return toast('品項太多了，請分兩張單'); O.cart.push({ cat: c.name, name: it.name, variant, price, qty: 1 }); }
@@ -142,12 +143,14 @@ async function send(who, note, btn, err) {
   if (O.sending) return;
   if (!who) { err.textContent = O.dine === 'in' ? '請填桌號' : '請填稱呼'; return; }
   O.sending = true; btn.disabled = true; btn.textContent = '送出中…'; err.textContent = '';
+  // 同一次點餐重送用同一個 cid，店家不會收到兩張
+  if (!O.cid) O.cid = [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('');
   try {
-    const j = await post('placeOrder', { who, dine: O.dine, note, items: O.cart.map(x => ({ cat: x.cat, name: x.name, variant: x.variant, qty: x.qty })) });
+    const j = await post('placeOrder', { cid: O.cid, who, dine: O.dine, note, items: O.cart.map(x => ({ cat: x.cat, name: x.name, variant: x.variant, qty: x.qty })) });
     O.who = who; LS.set('who', who);
     const last = { id: j.id, token: j.token, no: j.no, total: j.total, ts: Date.now(), items: O.cart.map(x => x.name + (x.variant ? '（' + x.variant + '）' : '') + '×' + x.qty) };
     LS.set('last', last);
-    O.cart = []; render(); closeSheet();
+    O.cart = []; O.cid = ''; render(); closeSheet();
     showStatus(last, 'new');
   } catch (e) {
     err.textContent = e.message;
