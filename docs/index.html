@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="收銀">
+<meta name="theme-color" content="#E8742A">
+<meta name="color-scheme" content="light">
+<meta name="referrer" content="no-referrer">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<title>小店收銀</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <div id="shop">小店收銀</div>
+  <div id="today"></div>
+  <div id="sync"></div>
+</header>
+<main>
+  <section id="v-pos" class="view">
+    <div id="chips"></div>
+    <div id="grid"></div>
+  </section>
+  <section id="v-rep" class="view" hidden></section>
+  <section id="v-more" class="view" hidden></section>
+</main>
+<div id="cart"></div>
+<nav id="tabs">
+  <button data-v="pos" class="on"><span>🧾</span>收銀</button>
+  <button data-v="rep"><span>📊</span>報表</button>
+  <button data-v="more"><span>⚙️</span>更多</button>
+</nav>
+<div id="modal" hidden></div>
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
