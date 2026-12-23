@@ -5,7 +5,7 @@ const env = makeEnv({});
 env.ctx.setup();
 const KEY = env.P.KEY;
 assert.ok(KEY && KEY.length === 32, '金鑰產生');
-assert.deepStrictEqual(env.sheets.map(s => s.name).sort(), ['統計', '菜單', '訂單'].sort(), '空白預設工作表會刪掉');
+assert.deepStrictEqual(env.sheets.map(s => s.name).sort(), ['統計', '菜單', '訂單', '線上點單'].sort(), '空白預設工作表會刪掉');
 const stats = env.ss.getSheetByName('統計');
 assert.strictEqual(Object.keys(stats.formulas).length, 3, '統計表有 3 個公式');
 assert.ok(Object.values(stats.formulas).every(f => f.startsWith('=QUERY(訂單!A:H,"select ') && f.endsWith('",1)')));
@@ -105,3 +105,35 @@ assert.ok(pm.ok && Array.isArray(pm.menu) && pm.menu.length > 0, '唯讀菜單�
 assert.ok(!JSON.stringify(pm).includes('訂單') && !('orders' in pm), '不含訂單');
 assert.ok(/運作中/.test(env.ctx.doGet({ parameter: {} }).getContent()), '一般 doGet 不變');
 console.log('唯讀菜單測試通過');
+
+// 掃碼點餐
+const pub = q => JSON.parse(env.ctx.doPost({ postData: { contents: JSON.stringify(q) } }).getContent());
+const mm = call({ action: 'getMenu', pin: '246810' }).menu;
+const c2 = mm.find(c => c.labels.length >= 2 && c.items.some(i => i.prices.length >= 2));
+const it2 = c2.items.find(i => i.prices.length >= 2);
+const c1 = mm.find(c => c.items.some(i => i.prices.length === 1)); const it1 = c1.items.find(i => i.prices.length === 1);
+let po = pub({ action: 'placeOrder', who: '5', dine: 'in', note: '不要辣', items: [
+  { cat: c2.name, name: it2.name, variant: c2.labels[1], qty: 2, price: 1 },
+  { cat: c1.name, name: it1.name, qty: 1 }] });
+assert.ok(po.ok, JSON.stringify(po));
+assert.strictEqual(po.total, it2.prices[1] * 2 + it1.prices[0], '金額照菜單重算，不採用顧客價格');
+assert.strictEqual(pub({ action: 'placeOrder', who: '', items: [{ cat: c1.name, name: it1.name, qty: 1 }] }).ok, false, '要桌號');
+assert.strictEqual(pub({ action: 'placeOrder', who: '1', items: [{ cat: c2.name, name: it2.name, qty: 1 }] }).ok, false, '多規格要選口味');
+assert.strictEqual(pub({ action: 'placeOrder', who: '1', items: [{ cat: c1.name, name: '不存在', qty: 1 }] }).ok, false);
+assert.strictEqual(pub({ action: 'placeOrder', who: '1', items: [{ cat: c1.name, name: it1.name, qty: 99 }] }).ok, false, '數量上限');
+assert.strictEqual(pub({ action: 'getOrders', from: 0, to: 9e15 }).ok, false, '沒金鑰不能讀訂單');
+assert.strictEqual(pub({ action: 'webStatus', id: po.id, token: po.token }).status, 'new');
+assert.strictEqual(pub({ action: 'webStatus', id: po.id, token: 'x' }).ok, false, '查詢碼不對不能查');
+let lw = call({ action: 'listWeb' }).orders;
+assert.ok(lw.length === 1 && lw[0].who === '5' && lw[0].items.length === 2 && lw[0].note === '不要辣');
+assert.strictEqual(po.no, '1', '當天第一張單號 1'); assert.strictEqual(lw[0].no, '1');
+call({ action: 'setWebStatus', id: po.id, status: 'cooking' });
+assert.strictEqual(pub({ action: 'webStatus', id: po.id, token: po.token }).status, 'cooking');
+call({ action: 'setWebStatus', id: po.id, status: 'done', posId: 'S123' });
+assert.strictEqual(call({ action: 'listWeb' }).orders.length, 0, '完成的不再列出');
+assert.strictEqual(call({ action: 'setWebStatus', id: po.id, status: 'zzz' }).ok, false);
+assert.ok(!(env.ss.getSheetByName('訂單').data.some(r => String(r[0]).startsWith('W'))), '線上點單不進營業額');
+// 每分鐘上限
+env.P.WEB_CNT = '15';
+assert.ok(/太多/.test(pub({ action: 'placeOrder', who: '1', items: [{ cat: c1.name, name: it1.name, qty: 1 }] }).error));
+console.log('掃碼點餐測試通過');

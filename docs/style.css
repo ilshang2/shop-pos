@@ -189,4 +189,15 @@ select.inp { appearance: none; background: #fff url("data:image/svg+xml,%3Csvg x
 .linkbtn { display: block; margin: 6px auto 0; color: var(--bad); text-decoration: underline; font-size: 15px; padding: 6px; }
 .rord { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px dashed var(--line); }
 .rord .btn { flex: none; }
+#webbtn { font-size: 14px; font-weight: 800; padding: 3px 10px; border-radius: 12px; background: rgba(255,255,255,.25); color: #fff; white-space: nowrap; }
+#webbtn.hot { background: #FFE08A; color: #6B4A00; animation: hot 1s ease-in-out infinite alternate; }
+@keyframes hot { to { transform: scale(1.12); } }
+.card.web.new { border: 2px solid var(--or); }
+.wh { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.wh b { font-size: 18px; }
+.wst { font-size: 13px; font-weight: 700; padding: 1px 8px; border-radius: 10px; background: var(--soft); color: var(--or2); }
+.card.web.cooking .wst { background: #FFE08A; color: #6B4A00; }
+.witems { margin: 8px 0; line-height: 1.7; }
+.wnote { color: var(--bad); font-weight: 700; margin-bottom: 6px; }
+.wtotal { font-weight: 800; font-size: 18px; margin-bottom: 6px; }
 .qrbox { display: flex; justify-content: center; padding: 12px; background: #fff; border-radius: 12px; margin: 8px 0; min-height: 60px; align-items: center; }

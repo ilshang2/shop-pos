@@ -36,6 +36,10 @@ http.createServer((req, res) => {
     });
     return;
   }
+  if (req.method === 'GET' && u.pathname === '/exec') {
+    const out = env.ctx.doGet({ parameter: Object.fromEntries(u.searchParams) });
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' }); res.end(out.getContent()); return;
+  }
   if (u.pathname === '/debug') { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(Object.fromEntries(env.sheets.map(s => [s.name, s.data])), null, 1)); return; }
   const f = path.join(WEB, u.pathname === '/' ? 'index.html' : decodeURIComponent(u.pathname));
   if (!f.startsWith(WEB) || !fs.existsSync(f)) { res.writeHead(404); res.end('404'); return; }
@@ -44,4 +48,5 @@ http.createServer((req, res) => {
 }).listen(8790, process.env.HOST || '127.0.0.1', () => {
   const h = process.env.PUBLIC_HOST || '127.0.0.1';
   console.log('http://' + h + ':8790/#api=' + encodeURIComponent('http://' + h + ':8790/exec') + '&key=testkey');
+  console.log('點餐 http://' + h + ':8790/order.html#api=' + encodeURIComponent('http://' + h + ':8790/exec'));
 });

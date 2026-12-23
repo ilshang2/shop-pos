@@ -1,7 +1,7 @@
 'use strict';
 /* 小店收銀：前端。資料存在店家自己的 Google 試算表（Apps Script 後端，見 gas/Code.gs）。 */
 
-const VERSION = '1.2.2';
+const VERSION = '1.3.0';
 const NEED_BACKEND = 1.2;   // 試算表 Code.gs 最低版本
 const $ = s => document.querySelector(s);
 const LS = {
@@ -328,6 +328,10 @@ function finish(pay, given) {
   const o = { id: 'S' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), ch: 'store',
     dine: S.dine, pay, total, items: S.cart.map(x => ({ cat: x.cat, name: x.name, variant: x.variant, price: x.price, qty: x.qty })) };
   S.queue.push(o); LS.set('queue', S.queue);
+  if (S.webPending) {   // 線上點單結帳：標成完成，記下收銀編號
+    const wid = S.webPending; S.webPending = null;
+    api('setWebStatus', { id: wid, status: 'done', posId: o.id }).then(pollWeb).catch(() => toast('線上點單狀態沒更新到，請到「線上點單」按完成', 5000));
+  }
   S.recent = S.recent.filter(x => x.ts > Date.now() - RECENT_MS).concat({ id: o.id, ts: o.ts, total: o.total, items: o.items });
   LS.set('recent', S.recent);
   closeModal(); S.cart = []; S.dine = 'in'; renderCart();
@@ -615,11 +619,13 @@ function renderMore() {
       el('p', { class: 'err' }, '還沒設定老闆密碼，員工也看得到營業額和報表。'),
       el('button', { class: 'btn main', onclick: () => renderLock('more') }, '設定老闆密碼'),
       el('button', { class: 'btn', onclick: showSetupQr }, '📱 新增一支手機（顯示連線 QR Code）'),
+      el('button', { class: 'btn', onclick: showOrderQr }, '🍜 顧客掃碼點餐 QR Code'),
       bigToggle()) :
     el('div', { class: 'card' }, el('h3', null, '老闆專區'),
       el('p', { class: 'muted' }, remembered() ? '這支手機已記住老闆密碼。' : '離開 15 分鐘或手機關螢幕 5 分鐘後會自動鎖上。'),
       el('button', { class: 'btn main', onclick: () => lock() }, '🔒 鎖上'),
       el('button', { class: 'btn', onclick: showSetupQr }, '📱 新增一支手機（顯示連線 QR Code）'),
+      el('button', { class: 'btn', onclick: showOrderQr }, '🍜 顧客掃碼點餐 QR Code'),
       el('button', { class: 'btn', onclick: changePin }, '變更老闆密碼'),
       bigToggle()),
     S.backend && parseFloat(S.backend) < NEED_BACKEND ? el('p', { class: 'err center' }, '試算表程式是舊版（' + S.backend + '），請更新 Code.gs 並重新部署') : null,
@@ -644,6 +650,108 @@ async function showSetupQr() {
     new QRCode(box, { text: link, width: 240, height: 240, correctLevel: QRCode.CorrectLevel.M });
   } catch (e) { box.textContent = '需要網路才能產生 QR Code，可以先用下面的連結。'; }
 }
+const orderLink = () => location.origin + location.pathname.replace(/[^/]*$/, '') + 'order.html#api=' + encodeURIComponent(S.api);
+async function showOrderQr() {
+  const link = orderLink();
+  const box = el('div', { class: 'qrbox' }, '產生中…');
+  modal('顧客掃碼點餐', el('div', null,
+    el('p', { class: 'muted' }, '把這個 QR Code 印出來貼在桌上或櫃台。顧客掃了就能點餐，送出後這裡會叮咚響。這個連結只能點餐，看不到營業額，可以公開。'),
+    box, el('textarea', { class: 'ta', readonly: true, style: 'min-height:60px;font-size:12px' }, link),
+    el('button', { class: 'btn main', onclick: async e => {
+      try { await navigator.clipboard.writeText(link); e.target.textContent = '已複製'; } catch (err) { toast('請長按框框複製'); }
+    } }, '複製連結'),
+    el('a', { class: 'btn', href: link, target: '_blank', rel: 'noopener' }, '打開看看')));
+  try {
+    if (!window.QRCode) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js');
+    box.replaceChildren();
+    new QRCode(box, { text: link, width: 240, height: 240, correctLevel: QRCode.CorrectLevel.M });
+  } catch (e) { box.textContent = '需要網路才能產生 QR Code，可以先用下面的連結。'; }
+}
+
+// ───────── 掃碼點餐：收單 ─────────
+S.web = []; S.webPending = null;
+let webT, webOpen = false, actx;
+const webSeen = new Set(LS.get('webSeen', []));
+const webWho = o => o.dine === 'in' ? (/^\d+$/.test(o.who) ? o.who + ' 號桌' : '內用 ' + o.who) : '外帶・' + o.who;
+const WEB_ST = { 'new': '新單', cooking: '製作中' };
+addEventListener('pointerdown', () => {   // iPhone 要先碰過畫面才能出聲
+  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state !== 'running') actx.resume(); } catch (e) {}
+});
+function ding() {
+  try {
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    if (!actx) return;
+    const t = actx.currentTime;
+    [988, 1319, 988, 1319].forEach((f, i) => {
+      const o = actx.createOscillator(), g = actx.createGain(), s = t + i * 0.28;
+      o.frequency.value = f; o.connect(g); g.connect(actx.destination);
+      g.gain.setValueAtTime(0.0001, s); g.gain.exponentialRampToValueAtTime(0.5, s + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, s + 0.5);
+      o.start(s); o.stop(s + 0.55);
+    });
+  } catch (e) {}
+}
+async function pollWeb() {
+  clearTimeout(webT);
+  if (S.api && !document.hidden && parseFloat(S.backend || 0) >= 1.4) {
+    try {
+      const j = await api('listWeb');
+      S.web = j.orders.sort((a, b) => a.ts - b.ts);
+      const fresh = S.web.filter(o => o.status === 'new' && !webSeen.has(o.id));
+      if (fresh.length) {
+        fresh.forEach(o => webSeen.add(o.id)); LS.set('webSeen', [...webSeen].slice(-300));
+        ding();
+        toast('📥 新的線上點單：' + fresh.map(o => webWho(o) + (o.no ? '（' + o.no + ' 號）' : '')).join('、'), 12000, { label: '查看', fn: showWeb });
+      }
+      renderWebBtn();
+      if (webOpen && !$('#modal').hidden) showWeb(); else webOpen = false;
+    } catch (e) {}
+  }
+  webT = setTimeout(pollWeb, 10000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollWeb(); });
+function renderWebBtn() {
+  const b = $('#webbtn'); if (!b) return;
+  const n = S.web.length, nw = S.web.filter(o => o.status === 'new').length;
+  b.hidden = !n; b.textContent = '📥 ' + n; b.classList.toggle('hot', nw > 0);
+}
+function showWeb() {
+  webOpen = true;
+  const list = S.web.length ? S.web.map(o => {
+    const cancel = el('button', { class: 'btn danger', onclick: e => {
+      if (e.target.dataset.sure) return setWeb(o, 'cancel');
+      e.target.dataset.sure = 1; e.target.textContent = '確定取消？';
+    } }, '取消');
+    return el('div', { class: 'card web ' + o.status },
+      el('div', { class: 'wh' }, el('b', null, webWho(o)), el('span', { class: 'wst' }, WEB_ST[o.status] || o.status), el('span', { class: 'muted' }, hm(o.ts) + (o.no ? '・' + o.no + ' 號' : ''))),
+      el('div', { class: 'witems' }, o.items.map(x => el('div', null, label(x) + ' ×' + x.qty))),
+      o.note ? el('div', { class: 'wnote' }, '備註：' + o.note) : null,
+      el('div', { class: 'wtotal' }, money(o.total)),
+      o.status === 'new' ? el('button', { class: 'btn main', onclick: () => setWeb(o, 'cooking') }, '接單・開始做') : null,
+      el('button', { class: 'btn' + (o.status === 'cooking' ? ' main' : ''), onclick: () => webCheckout(o) }, '結帳'),
+      cancel);
+  }) : el('p', { class: 'muted center' }, '目前沒有待處理的線上點單');
+  modal('線上點單', el('div', null, list,
+    el('p', { class: 'muted center' }, '顧客送出後約 10 秒內會出現；結帳後會自動從這裡移除')));
+}
+async function setWeb(o, status) {
+  try {
+    await api('setWebStatus', { id: o.id, status });
+    o.status = status;
+    if (status === 'cancel') S.web = S.web.filter(x => x !== o);
+    renderWebBtn(); showWeb();
+    toast(status === 'cooking' ? '已接單，顧客手機會顯示「製作中」' : '已取消');
+  } catch (e) { toast('沒成功：' + e.message); }
+}
+function webCheckout(o) {
+  if (S.cart.length) return toast('收銀台上還有沒結帳的品項，請先結完或清空', 4000);
+  S.cart = o.items.map(x => {
+    const c = (S.menu || []).find(c => (c.short || '') === (x.cat || '') && c.items.some(i => i.name === x.name));
+    return { cat: x.cat, name: x.name, variant: x.variant, price: x.price, qty: x.qty, cn: c ? c.name : '' };
+  });
+  S.dine = o.dine; S.webPending = o.id; webOpen = false;
+  closeModal(); show('pos'); renderCart(); tapLock = 0; checkout();
+}
+
 function changePin() {
   const f = ph => el('input', { class: 'num', type: 'password', inputmode: 'numeric', pattern: '[0-9]*', placeholder: ph, autocomplete: 'off', maxlength: 8 });
   const a = f('目前的密碼'), b = f('新密碼（4～8 位數字）'), c = f('新密碼再輸入一次');
@@ -971,7 +1079,7 @@ async function start() {
     if (S.cat >= S.menu.length) S.cat = 0;
   } catch (e) { S.online = false; if (!S.menu) toast('讀不到菜單：' + e.message, 5000); }
   renderTop(); renderChips(); renderGrid(); renderCart();
-  flush(); refreshToday();
+  flush(); refreshToday(); pollWeb();
 }
 document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => show(b.dataset.v)));
 if (Object.keys(S.freq).length >= 4) S.cat = -1;

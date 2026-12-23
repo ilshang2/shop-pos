@@ -15,8 +15,9 @@
 var APP_URL = 'https://ilshang2.github.io/shop-pos/';   // 收銀網頁
 var WEB_APP_URL = '';                                     // 第 3 步部署後的網址（/exec 結尾）
 var SHOP_NAME = '範例小吃店';
-var VERSION = '1.3';                                     // 網頁會檢查這個版本
+var VERSION = '1.4';                                     // 網頁會檢查這個版本
 
+var WEB_HEAD = ['編號', '時間', '桌號／稱呼', '內用外帶', '品項', '金額', '狀態', '備註', '明細JSON', '查詢碼', '收銀編號', '單號'];
 var ORDER_HEAD = ['編號', '時間', '通路', '內用外帶', '付款', '金額', '品項', '作廢', '外部編號', '匯入批次', '明細JSON'];
 var MENU_HEAD = ['分類', '簡稱', '規格1', '規格2', '品名', '價格1', '價格2'];
 var CH = { store: '店內', uber: 'Uber Eats', panda: 'foodpanda', other: '其他外送' };
@@ -52,6 +53,7 @@ function setup() {
   if (!p.getProperty('KEY')) p.setProperty('KEY', Utilities.getUuid().replace(/-/g, ''));
   if (!p.getProperty('SHOP')) p.setProperty('SHOP', SHOP_NAME);
   ensureStats_(ss);
+  ensureWeb_(ss);
   Logger.log('完成。');
 }
 
@@ -159,9 +161,13 @@ function doPost(e) {
   var r;
   try {
     var q = JSON.parse(e.postData.contents);
-    var key = PropertiesService.getScriptProperties().getProperty('KEY');
-    if (!key || q.key !== key) throw new Error('金鑰不正確');
-    r = handle_(q);
+    if (q.action === 'placeOrder' || q.action === 'webStatus') {
+      r = public_(q);   // 顧客點餐：不需要金鑰，只能下單和查自己的單
+    } else {
+      var key = PropertiesService.getScriptProperties().getProperty('KEY');
+      if (!key || q.key !== key) throw new Error('金鑰不正確');
+      r = handle_(q);
+    }
     r.ok = true;
   } catch (err) {
     r = { ok: false, error: String(err && err.message || err) };
@@ -222,6 +228,10 @@ function handle_(q) {
       return { orders: getOrders_(sheet_(ss, '訂單'), +q.from, +q.to) };
     case 'voidOrder':
       return withLock_(function () { return voidOrder_(sheet_(ss, '訂單'), q.id, !!q.voided, owner || !pinSet); });
+    case 'listWeb':
+      return { orders: listWeb_(webSheet_(ss)) };
+    case 'setWebStatus':
+      return withLock_(function () { return setWebStatus_(webSheet_(ss), q.id, q.status, q.posId); });
     case 'listBatches':
       return { batches: listBatches_(sheet_(ss, '訂單')) };
     case 'deleteBatch':
@@ -372,4 +382,104 @@ function writeMenu_(sh, cats) {
   });
   sh.clearContents();
   sh.getRange(1, 1, out.length, MENU_HEAD.length).setValues(out);
+}
+
+
+// ───────── 掃碼點餐 ─────────
+var WEB_STATUS = { 'new': '新單', cooking: '製作中', done: '完成', cancel: '取消' };
+var WEB_LIMIT_PER_MIN = 15;
+
+function ensureWeb_(ss) {
+  var s = ss.getSheetByName('線上點單');
+  if (s) return s;
+  s = ss.insertSheet('線上點單');
+  s.getRange(1, 1, 1, WEB_HEAD.length).setValues([WEB_HEAD]).setFontWeight('bold');
+  s.setFrozenRows(1);
+  s.getRange('B:B').setNumberFormat('yyyy/mm/dd hh:mm');
+  return s;
+}
+
+function webSheet_(ss) { return ensureWeb_(ss); }
+
+function public_(q) {
+  var ss = SpreadsheetApp.getActive();
+  if (q.action === 'webStatus') {
+    var rows = rows2_(webSheet_(ss));
+    for (var i = rows.length - 1; i >= 0; i--) {
+      if (String(rows[i][0]) === String(q.id) && String(rows[i][9]) === String(q.token)) {
+        return { ok: true, status: code_(WEB_STATUS, rows[i][6]) || 'new', no: String(rows[i][11] || '') };
+      }
+    }
+    throw new Error('找不到這張單');
+  }
+  return withLock_(function () { var r = placeOrder_(ss, q); r.ok = true; return r; });
+}
+
+function rows2_(sh) {
+  var n = sh.getLastRow();
+  if (n < 2) return [];
+  return sh.getRange(2, 1, n - 1, WEB_HEAD.length).getValues();
+}
+
+// 價格一律照試算表菜單重算，不採用顧客端送來的金額
+function placeOrder_(ss, q) {
+  var p = PropertiesService.getScriptProperties();
+  var bucket = String(Math.floor(Date.now() / 60000)), cnt = 0;
+  if (p.getProperty('WEB_MIN') === bucket) cnt = +(p.getProperty('WEB_CNT') || 0);
+  if (cnt >= WEB_LIMIT_PER_MIN) throw new Error('目前點餐的人太多，請稍後再試，或直接跟店員點餐');
+  var items = Array.isArray(q.items) ? q.items : [];
+  if (!items.length || items.length > 30) throw new Error('品項數量不對');
+  var menu = readMenu_(sheet_(ss, '菜單')), out = [], total = 0;
+  items.forEach(function (it) {
+    var cat = null, item = null;
+    menu.forEach(function (c) { if (c.name === it.cat) c.items.forEach(function (x) { if (x.name === it.name) { cat = c; item = x; } }); });
+    if (!item) throw new Error('菜單已更新，請重新整理頁面：' + String(it.name).slice(0, 20));
+    if (!item.prices.length) throw new Error(item.name + ' 是時價，請直接跟店員點');
+    var vi = 0;
+    if (item.prices.length > 1) { vi = cat.labels.indexOf(String(it.variant || '')); if (vi < 0) throw new Error('請選擇 ' + item.name + ' 的口味'); }
+    var qty = Math.round(+it.qty || 0);
+    if (qty < 1 || qty > 20) throw new Error('數量要 1～20');
+    var price = item.prices[vi];
+    total += price * qty;
+    out.push({ cat: cat.short || '', name: item.name, variant: item.prices.length > 1 ? cat.labels[vi] : '', price: price, qty: qty });
+  });
+  var dine = q.dine === 'out' ? 'out' : 'in';
+  var who = String(q.who || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 20);
+  if (!who) throw new Error(dine === 'in' ? '請填桌號' : '請填稱呼');
+  var id = 'W' + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 36).toString(36).toUpperCase();
+  var token = Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+  var now = new Date(), day = String(now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate());
+  var seq = p.getProperty('WEB_DAY') === day ? +(p.getProperty('WEB_SEQ') || 0) + 1 : 1;   // 單號每天從 1 開始
+  p.setProperty('WEB_DAY', day); p.setProperty('WEB_SEQ', String(seq));
+  var sh = webSheet_(ss);
+  sh.getRange(sh.getLastRow() + 1, 1, 1, WEB_HEAD.length).setValues([[id, new Date(), txt_(who, 20), DINE[dine],
+    itemsText_(out), total, WEB_STATUS['new'], txt_(q.note, 60), JSON.stringify(out), token, '', seq]]);
+  p.setProperty('WEB_MIN', bucket); p.setProperty('WEB_CNT', String(cnt + 1));
+  return { id: id, token: token, no: String(seq), total: total };
+}
+
+function listWeb_(sh) {
+  var since = Date.now() - 12 * 3600e3;
+  return rows2_(sh).filter(function (r) {
+    var t = r[1] instanceof Date ? r[1].getTime() : +new Date(r[1]);
+    var st = code_(WEB_STATUS, r[6]);
+    return t > since && (st === 'new' || st === 'cooking');
+  }).map(function (r) {
+    var items = []; try { items = JSON.parse(r[8] || '[]'); } catch (e) {}
+    return { id: String(r[0]), ts: r[1] instanceof Date ? r[1].getTime() : +new Date(r[1]), who: String(r[2]),
+      dine: code_(DINE, r[3]) || 'in', no: String(r[11] || ''), total: +r[5] || 0, status: code_(WEB_STATUS, r[6]) || 'new', note: String(r[7] || ''), items: items };
+  });
+}
+
+function setWebStatus_(sh, id, status, posId) {
+  if (!WEB_STATUS[status]) throw new Error('狀態不對');
+  var rows = rows2_(sh);
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]) === String(id)) {
+      sh.getRange(i + 2, 7).setValue(WEB_STATUS[status]);
+      if (posId) sh.getRange(i + 2, 11).setValue(String(posId).slice(0, 40));
+      return { found: true };
+    }
+  }
+  return { found: false };
 }
