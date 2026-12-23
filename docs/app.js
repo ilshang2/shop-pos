@@ -1,7 +1,7 @@
 'use strict';
 /* 小店收銀：前端。資料存在店家自己的 Google 試算表（Apps Script 後端，見 gas/Code.gs）。 */
 
-const VERSION = '1.2.1';
+const VERSION = '1.2.2';
 const NEED_BACKEND = 1.2;   // 試算表 Code.gs 最低版本
 const $ = s => document.querySelector(s);
 const LS = {
@@ -614,16 +614,35 @@ function renderMore() {
     S.pinSet === false ? el('div', { class: 'card' }, el('h3', null, '老闆專區'),
       el('p', { class: 'err' }, '還沒設定老闆密碼，員工也看得到營業額和報表。'),
       el('button', { class: 'btn main', onclick: () => renderLock('more') }, '設定老闆密碼'),
+      el('button', { class: 'btn', onclick: showSetupQr }, '📱 新增一支手機（顯示連線 QR Code）'),
       bigToggle()) :
     el('div', { class: 'card' }, el('h3', null, '老闆專區'),
       el('p', { class: 'muted' }, remembered() ? '這支手機已記住老闆密碼。' : '離開 15 分鐘或手機關螢幕 5 分鐘後會自動鎖上。'),
       el('button', { class: 'btn main', onclick: () => lock() }, '🔒 鎖上'),
+      el('button', { class: 'btn', onclick: showSetupQr }, '📱 新增一支手機（顯示連線 QR Code）'),
       el('button', { class: 'btn', onclick: changePin }, '變更老闆密碼'),
       bigToggle()),
     S.backend && parseFloat(S.backend) < NEED_BACKEND ? el('p', { class: 'err center' }, '試算表程式是舊版（' + S.backend + '），請更新 Code.gs 並重新部署') : null,
     el('p', { class: 'muted center' }, '小店收銀 ' + VERSION + (S.backend ? '・試算表 ' + S.backend : ''))));
   if (S.api) api('ping').then(j => { S.backend = j.version || '1.0'; const c = $('#conn'); if (c) { c.textContent = '✓ 已連線（' + j.shop + '）'; c.className = 'ok'; } })
     .catch(e => { const c = $('#conn'); if (c) { c.textContent = e.message; c.className = 'err'; } });
+}
+async function showSetupQr() {
+  const link = location.origin + location.pathname + '#api=' + encodeURIComponent(S.api) + '&key=' + encodeURIComponent(S.key);
+  const box = el('div', { class: 'qrbox' }, '產生中…');
+  const ta = el('textarea', { class: 'ta', readonly: true, style: 'min-height:70px;font-size:12px' }, link);
+  modal('新增一支手機', el('div', null,
+    el('p', { class: 'muted' }, '用另一支手機的相機掃這個 QR Code，用 Safari／Chrome 打開，再「加入主畫面」。這等於店裡的鑰匙，不要傳到群組。'),
+    box, ta,
+    el('button', { class: 'btn main', onclick: async e => {
+      try { await navigator.clipboard.writeText(link); e.target.textContent = '已複製'; }
+      catch (err) { ta.select(); toast('請長按框框複製'); }
+    } }, '複製連結')));
+  try {
+    if (!window.QRCode) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js');
+    box.replaceChildren();
+    new QRCode(box, { text: link, width: 240, height: 240, correctLevel: QRCode.CorrectLevel.M });
+  } catch (e) { box.textContent = '需要網路才能產生 QR Code，可以先用下面的連結。'; }
 }
 function changePin() {
   const f = ph => el('input', { class: 'num', type: 'password', inputmode: 'numeric', pattern: '[0-9]*', placeholder: ph, autocomplete: 'off', maxlength: 8 });
