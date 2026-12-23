@@ -98,3 +98,10 @@ env.P.FAIL_UNTIL = String(Date.now() - 1);
 assert.ok(call2({ action: 'getOrders', from: 0, to: 1, pin: '246810' }).ok, '時間到解鎖');
 assert.ok(!JSON.stringify(env.P).includes('246810'), '密碼不能明文存');
 console.log('老闆密碼測試通過');
+
+// 公開唯讀菜單
+const pm = JSON.parse(env.ctx.doGet({ parameter: { menu: '1' } }).getContent());
+assert.ok(pm.ok && Array.isArray(pm.menu) && pm.menu.length > 0, '唯讀菜單可讀');
+assert.ok(!JSON.stringify(pm).includes('訂單') && !('orders' in pm), '不含訂單');
+assert.ok(/運作中/.test(env.ctx.doGet({ parameter: {} }).getContent()), '一般 doGet 不變');
+console.log('唯讀菜單測試通過');

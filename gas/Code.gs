@@ -15,7 +15,7 @@
 var APP_URL = 'https://ilshang2.github.io/shop-pos/';   // 收銀網頁
 var WEB_APP_URL = '';                                     // 第 3 步部署後的網址（/exec 結尾）
 var SHOP_NAME = '範例小吃店';
-var VERSION = '1.2';                                     // 網頁會檢查這個版本
+var VERSION = '1.3';                                     // 網頁會檢查這個版本
 
 var ORDER_HEAD = ['編號', '時間', '通路', '內用外帶', '付款', '金額', '品項', '作廢', '外部編號', '匯入批次', '明細JSON'];
 var MENU_HEAD = ['分類', '簡稱', '規格1', '規格2', '品名', '價格1', '價格2'];
@@ -139,7 +139,14 @@ function resetKeyUi() {
 
 // ───────── API ─────────
 
-function doGet() {
+// 公開唯讀菜單：店內電視、看板用（網址加 ?menu=1）。只回傳店名與菜單，不含任何訂單或營業資料。
+function doGet(e) {
+  if (e && e.parameter && e.parameter.menu) {
+    var out;
+    try { out = { ok: true, shop: shop_(), menu: readMenu_(sheet_(SpreadsheetApp.getActive(), '菜單')) }; }
+    catch (err) { out = { ok: false, error: String(err && err.message || err) }; }
+    return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+  }
   try {   // 第一次打開部署網址時記下自己的網址，選單的 QR Code 就不用手動貼網址
     var url = ScriptApp.getService().getUrl() || '';
     var p = PropertiesService.getScriptProperties();
